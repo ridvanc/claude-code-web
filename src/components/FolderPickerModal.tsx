@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Folder, FolderGit2, ArrowUp, X, Check } from 'lucide-react';
+import { Folder, FolderGit2, ArrowUp, X, Check, Home, AlertCircle } from 'lucide-react';
 
 interface DirEntry {
   name: string;
@@ -23,9 +23,11 @@ export const FolderPickerModal: React.FC<Props> = ({
   const [entries, setEntries] = useState<DirEntry[]>([]);
   const [manualPath, setManualPath] = useState(initialPath);
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadDir = async (dir?: string) => {
     setLoading(true);
+    setErrorMsg(null);
     try {
       const q = dir ? `?path=${encodeURIComponent(dir)}` : '';
       const res = await fetch(`/api/fs/dirs${q}`);
@@ -34,11 +36,13 @@ export const FolderPickerModal: React.FC<Props> = ({
           current: string;
           parent: string | null;
           entries: DirEntry[];
+          error?: string;
         };
         setCurrent(data.current);
         setManualPath(data.current);
         setParent(data.parent);
         setEntries(data.entries);
+        if (data.error) setErrorMsg(data.error);
       }
     } finally {
       setLoading(false);
@@ -49,12 +53,20 @@ export const FolderPickerModal: React.FC<Props> = ({
     loadDir(initialPath || undefined);
   }, [initialPath]);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h3>Çalışma Klasörü Seç</h3>
-          <button type="button" className="icon-btn" onClick={onClose}>
+          <button type="button" className="icon-btn" onClick={onClose} title="Kapat (Esc)">
             <X size={16} />
           </button>
         </div>
@@ -63,14 +75,22 @@ export const FolderPickerModal: React.FC<Props> = ({
           className="modal-path-bar"
           onSubmit={(e) => {
             e.preventDefault();
-            loadDir(manualPath);
+            loadDir(manualPath.trim() || undefined);
           }}
         >
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => loadDir(undefined)}
+            title="Ana Klasöre Git"
+          >
+            <Home size={14} />
+          </button>
           <input
             type="text"
             value={manualPath}
             onChange={(e) => setManualPath(e.target.value)}
-            placeholder="/Users/..."
+            placeholder="Klasör yolu (örn. C:\Projeler veya /Users/...)"
           />
           <button type="submit" className="btn-secondary">
             Git
@@ -90,6 +110,11 @@ export const FolderPickerModal: React.FC<Props> = ({
           )}
           {loading ? (
             <div className="dir-empty">Klasörler yükleniyor...</div>
+          ) : errorMsg ? (
+            <div className="dir-empty dir-error">
+              <AlertCircle size={15} />
+              <span>{errorMsg}</span>
+            </div>
           ) : entries.length === 0 ? (
             <div className="dir-empty">Alt klasör yok</div>
           ) : (
@@ -123,7 +148,7 @@ export const FolderPickerModal: React.FC<Props> = ({
             <button
               type="button"
               className="btn-primary"
-              onClick={() => onSelect(manualPath || current)}
+              onClick={() => onSelect(manualPath.trim() || current)}
             >
               <Check size={14} />
               <span>Bu Klasörü Seç</span>

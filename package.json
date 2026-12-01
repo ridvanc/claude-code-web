@@ -21,7 +21,7 @@
     "dev:client": "vite",
     "dev": "node scripts/dev.mjs",
     "build": "vite build && tsc -p tsconfig.server.json",
-    "start": "NODE_ENV=production node dist-server/index.js"
+    "start": "node scripts/start.mjs"
   },
   "dependencies": {
     "dompurify": "^3.2.4",

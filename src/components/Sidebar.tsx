@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Search,
@@ -8,11 +8,19 @@ import {
   Laptop,
   Layers,
   FolderGit2,
+  Folder,
+  FolderOpen,
+  ChevronRight,
+  ChevronDown,
+  ChevronsUpDown,
+  ChevronsDownUp,
+  Clock,
   X,
 } from 'lucide-react';
 import type { ProjectSummary, SessionSource, SessionSummary } from '../types';
 
 export type SourceFilter = 'all' | SessionSource;
+type GroupByMode = 'folder' | 'date';
 
 interface Props {
   sessions: SessionSummary[];
@@ -28,7 +36,7 @@ interface Props {
   onProjectFilterChange: (projectDirName: string) => void;
   onSearchChange: (q: string) => void;
   onSelectSession: (session: SessionSummary) => void;
-  onNewChat: () => void;
+  onNewChat: (cwd?: string) => void;
   onRefresh: () => void;
 }
 
@@ -87,6 +95,60 @@ export const Sidebar: React.FC<Props> = ({
   onNewChat,
   onRefresh,
 }) => {
+  const [groupBy, setGroupBy] = useState<GroupByMode>(() => {
+    try {
+      return localStorage.getItem('ccw-sidebar-group-by') === 'date' ? 'date' : 'folder';
+    } catch {
+      return 'folder';
+    }
+  });
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set());
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (projectFilter !== 'all') {
+      setExpandedFolders((prev) => {
+        if (prev.has(projectFilter)) return prev;
+        const next = new Set(prev);
+        next.add(projectFilter);
+        return next;
+      });
+    }
+  }, [projectFilter]);
+
+  const handleGroupByChange = (mode: GroupByMode) => {
+    setGroupBy(mode);
+    try {
+      localStorage.setItem('ccw-sidebar-group-by', mode);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const toggleFolder = (projectDirName: string) => {
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      if (next.has(projectDirName)) {
+        next.delete(projectDirName);
+      } else {
+        next.add(projectDirName);
+      }
+      return next;
+    });
+  };
+
   const counts = useMemo(() => {
     const c = { all: sessions.length, vscode: 0, cli: 0, desktop: 0 };
     for (const s of sessions) {
@@ -115,7 +177,7 @@ export const Sidebar: React.FC<Props> = ({
     });
   }, [sessions, sourceFilter, projectFilter, searchQuery]);
 
-  const grouped = useMemo(() => {
+  const groupedByDate = useMemo(() => {
     const order = ['Bugün', 'Dün', 'Son 7 Gün', 'Daha Eski'];
     const buckets = new Map<string, SessionSummary[]>();
     for (const key of order) buckets.set(key, []);
@@ -127,6 +189,76 @@ export const Sidebar: React.FC<Props> = ({
       .map((label) => ({ label, items: buckets.get(label) ?? [] }))
       .filter((g) => g.items.length > 0);
   }, [filteredSessions]);
+
+  const groupedByFolder = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        projectDirName: string;
+        name: string;
+        cwd: string;
+        items: SessionSummary[];
+        lastUpdatedAt: number;
+      }
+    >();
+    for (const s of filteredSessions) {
+      const existing = map.get(s.projectDirName);
+      if (!existing) {
+        map.set(s.projectDirName, {
+          projectDirName: s.projectDirName,
+          name: s.projectName,
+          cwd: s.cwd,
+          items: [s],
+          lastUpdatedAt: s.updatedAt,
+        });
+      } else {
+        existing.items.push(s);
+        if (s.updatedAt > existing.lastUpdatedAt) {
+          existing.lastUpdatedAt = s.updatedAt;
+        }
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.lastUpdatedAt - a.lastUpdatedAt);
+  }, [filteredSessions]);
+
+  const isSearching = searchQuery.trim().length > 0;
+  const allFoldersExpanded =
+    groupedByFolder.length > 0 &&
+    groupedByFolder.every((g) => expandedFolders.has(g.projectDirName));
+
+  const toggleAllFolders = () => {
+    if (allFoldersExpanded) {
+      setExpandedFolders(new Set());
+    } else {
+      setExpandedFolders(new Set(groupedByFolder.map((g) => g.projectDirName)));
+    }
+  };
+
+  const renderSessionItem = (s: SessionSummary, hideProjectName = false) => {
+    const badge = getSourceBadge(s.source);
+    const active = s.sessionId === activeSessionId;
+    return (
+      <button
+        key={`${s.projectDirName}-${s.sessionId}`}
+        type="button"
+        className={`session-item ${active ? 'active' : ''}`}
+        onClick={() => onSelectSession(s)}
+      >
+        <div className="session-item-title">{s.title}</div>
+        <div className="session-item-meta">
+          <span className={`source-badge ${badge.cls}`}>{badge.label}</span>
+          {!hideProjectName && (
+            <span className="session-project" title={s.cwd}>
+              {s.projectName}
+            </span>
+          )}
+          <span className="session-time" style={hideProjectName ? { marginLeft: 'auto' } : undefined}>
+            {formatRelative(s.updatedAt)}
+          </span>
+        </div>
+      </button>
+    );
+  };
 
   return (
     <aside className={`sidebar ${isOpen ? 'open' : ''}`}>
@@ -159,7 +291,7 @@ export const Sidebar: React.FC<Props> = ({
       </div>
 
       <div className="sidebar-controls">
-        <button type="button" className="new-chat-btn" onClick={onNewChat}>
+        <button type="button" className="new-chat-btn" onClick={() => onNewChat()}>
           <Plus size={16} />
           <span>Yeni Sohbet</span>
         </button>
@@ -167,19 +299,29 @@ export const Sidebar: React.FC<Props> = ({
         <div className="search-box">
           <Search size={14} className="search-icon" />
           <input
+            ref={searchInputRef}
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Sohbet, prompt veya proje ara..."
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && searchQuery) {
+                e.preventDefault();
+                onSearchChange('');
+              }
+            }}
+            placeholder="Sohbet veya klasör ara..."
           />
-          {searchQuery && (
+          {searchQuery ? (
             <button
               type="button"
               className="clear-search"
               onClick={() => onSearchChange('')}
+              title="Aramayı temizle (Esc)"
             >
               <X size={12} />
             </button>
+          ) : (
+            <kbd className="search-kbd">Ctrl+K</kbd>
           )}
         </div>
 
@@ -237,38 +379,122 @@ export const Sidebar: React.FC<Props> = ({
             ))}
           </select>
         </div>
+
+        <div className="sidebar-view-bar">
+          <div className="group-toggle" role="tablist" aria-label="Gruplama türü">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={groupBy === 'folder'}
+              className={`group-toggle-btn ${groupBy === 'folder' ? 'active' : ''}`}
+              onClick={() => handleGroupByChange('folder')}
+            >
+              <Folder size={12} />
+              <span>Klasör</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={groupBy === 'date'}
+              className={`group-toggle-btn ${groupBy === 'date' ? 'active' : ''}`}
+              onClick={() => handleGroupByChange('date')}
+            >
+              <Clock size={12} />
+              <span>Tarih</span>
+            </button>
+          </div>
+
+          {groupBy === 'folder' && groupedByFolder.length > 0 && !isSearching && (
+            <button
+              type="button"
+              className="collapse-all-btn"
+              onClick={toggleAllFolders}
+              title={allFoldersExpanded ? 'Tüm klasörleri kapat' : 'Tüm klasörleri aç'}
+            >
+              {allFoldersExpanded ? <ChevronsDownUp size={13} /> : <ChevronsUpDown size={13} />}
+              <span>{allFoldersExpanded ? 'Kapat' : 'Aç'}</span>
+            </button>
+          )}
+        </div>
+
+        {(sourceFilter !== 'all' || projectFilter !== 'all' || isSearching) && (
+          <div className="active-filter-bar">
+            <span>{filteredSessions.length} sohbet gösteriliyor</span>
+            <button
+              type="button"
+              className="filter-reset-btn"
+              onClick={() => {
+                onSourceFilterChange('all');
+                onProjectFilterChange('all');
+                onSearchChange('');
+              }}
+            >
+              Filtreyi Temizle
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="session-list">
-        {grouped.length === 0 ? (
+        {filteredSessions.length === 0 ? (
           <div className="sidebar-empty">
             {loading ? 'Geçmiş taranıyor...' : 'Eşleşen sohbet bulunamadı.'}
           </div>
+        ) : groupBy === 'folder' ? (
+          groupedByFolder.map((group) => {
+            const isExpanded = isSearching || expandedFolders.has(group.projectDirName);
+            const hasActiveChild = group.items.some((s) => s.sessionId === activeSessionId);
+            return (
+              <div key={group.projectDirName} className="folder-group">
+                <div className={`folder-header-row ${isExpanded ? 'expanded' : ''} ${hasActiveChild ? 'has-active' : ''}`}>
+                  <button
+                    type="button"
+                    className="folder-header"
+                    onClick={() => {
+                      if (!isSearching) toggleFolder(group.projectDirName);
+                    }}
+                    title={group.cwd}
+                    aria-expanded={isExpanded}
+                  >
+                    <span className="folder-chevron">
+                      {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                    </span>
+                    <span className="folder-icon">
+                      {isExpanded ? <FolderOpen size={14} /> : <Folder size={14} />}
+                    </span>
+                    <span className="folder-info">
+                      <span className="folder-name">{group.name}</span>
+                      <span className="folder-path">{group.cwd}</span>
+                    </span>
+                    <span className="folder-meta">
+                      <span className="folder-count">{group.items.length}</span>
+                      <span className="folder-time">{formatRelative(group.lastUpdatedAt)}</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="folder-new-chat-btn"
+                    onClick={() => onNewChat(group.cwd)}
+                    title={`${group.name} içinde yeni sohbet`}
+                    aria-label={`${group.name} içinde yeni sohbet`}
+                  >
+                    <Plus size={13} />
+                  </button>
+                </div>
+
+                {isExpanded && (
+                  <div className="folder-sessions">
+                    {group.items.map((s) => renderSessionItem(s, true))}
+                  </div>
+                )}
+              </div>
+            );
+          })
         ) : (
-          grouped.map((group) => (
+          groupedByDate.map((group) => (
             <div key={group.label} className="session-group">
               <div className="session-group-label">{group.label}</div>
-              {group.items.map((s) => {
-                const badge = getSourceBadge(s.source);
-                const active = s.sessionId === activeSessionId;
-                return (
-                  <button
-                    key={`${s.projectDirName}-${s.sessionId}`}
-                    type="button"
-                    className={`session-item ${active ? 'active' : ''}`}
-                    onClick={() => onSelectSession(s)}
-                  >
-                    <div className="session-item-title">{s.title}</div>
-                    <div className="session-item-meta">
-                      <span className={`source-badge ${badge.cls}`}>{badge.label}</span>
-                      <span className="session-project" title={s.cwd}>
-                        {s.projectName}
-                      </span>
-                      <span className="session-time">{formatRelative(s.updatedAt)}</span>
-                    </div>
-                  </button>
-                );
-              })}
+              {group.items.map((s) => renderSessionItem(s, false))}
             </div>
           ))
         )}

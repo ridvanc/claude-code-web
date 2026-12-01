@@ -724,9 +724,11 @@ export async function listDirectories(targetPath?: string): Promise<{
   current: string;
   parent: string | null;
   entries: { name: string; path: string; isGitRepo: boolean }[];
+  error?: string;
 }> {
   const resolved = targetPath ? path.resolve(targetPath) : os.homedir();
   const entries: { name: string; path: string; isGitRepo: boolean }[] = [];
+  let error: string | undefined;
 
   try {
     const items = await fsp.readdir(resolved, { withFileTypes: true });
@@ -745,9 +747,10 @@ export async function listDirectories(targetPath?: string): Promise<{
     }
     entries.sort((a, b) => a.name.localeCompare(b.name));
   } catch {
-    // Ignore unreadable directories
+    error = 'Klasör bulunamadı veya okunamadı.';
   }
 
-  const parent = resolved === '/' ? null : path.dirname(resolved);
-  return { current: resolved, parent, entries };
+  const parentDir = path.dirname(resolved);
+  const parent = parentDir === resolved ? null : parentDir;
+  return { current: resolved, parent, entries, error };
 }

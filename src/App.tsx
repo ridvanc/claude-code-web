@@ -14,6 +14,9 @@ import {
   ShieldCheck,
   Cpu,
   Gauge,
+  Plus,
+  RefreshCw,
+  Terminal,
 } from 'lucide-react';
 import type {
   AssistantContentBlock,
@@ -21,6 +24,7 @@ import type {
   ParsedMessage,
   ProjectSummary,
   SessionDetail,
+  SessionSource,
   SessionSummary,
   ToolUseBlock,
 } from './types';
@@ -63,6 +67,9 @@ export function App() {
 
   const [auth, setAuth] = useState<ClaudeAuthStatus | null>(null);
   const [copiedLoginCmd, setCopiedLoginCmd] = useState(false);
+  const [copiedCwd, setCopiedCwd] = useState(false);
+  const [copiedResume, setCopiedResume] = useState(false);
+  const [checkingAuth, setCheckingAuth] = useState(false);
 
   const [isRunning, setIsRunning] = useState(false);
   const [statusLabel, setStatusLabel] = useState<string | null>(null);
@@ -93,6 +100,7 @@ export function App() {
   }, []);
 
   const fetchHealth = useCallback(async () => {
+    setCheckingAuth(true);
     try {
       const res = await fetch('/api/health');
       if (res.ok) {
@@ -101,6 +109,8 @@ export function App() {
       }
     } catch {
       // ignore
+    } finally {
+      setCheckingAuth(false);
     }
   }, []);
 
@@ -108,6 +118,13 @@ export function App() {
     fetchSessions();
     fetchHealth();
   }, [fetchSessions, fetchHealth]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+  }, [prompt]);
 
   const handleClaudeEvent = useCallback(
     (event: Record<string, unknown>) => {
@@ -598,6 +615,28 @@ export function App() {
     }
   };
 
+  const handleCopyCwd = async (targetPath: string) => {
+    if (!targetPath) return;
+    try {
+      await navigator.clipboard.writeText(targetPath);
+      setCopiedCwd(true);
+      setTimeout(() => setCopiedCwd(false), 1600);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleCopyResume = async (sessionId: string) => {
+    if (!sessionId) return;
+    try {
+      await navigator.clipboard.writeText(`claude --resume ${sessionId}`);
+      setCopiedResume(true);
+      setTimeout(() => setCopiedResume(false), 1600);
+    } catch {
+      // ignore
+    }
+  };
+
   const totalTokens =
     totalUsage.inputTokens +
     totalUsage.outputTokens +
@@ -627,7 +666,7 @@ export function App() {
         onProjectFilterChange={setProjectFilter}
         onSearchChange={setSearchQuery}
         onSelectSession={handleSelectSession}
-        onNewChat={() => handleNewChat()}
+        onNewChat={(customDir) => handleNewChat(customDir)}
         onRefresh={fetchSessions}
       />
 
@@ -664,17 +703,27 @@ export function App() {
               <div className="topbar-meta-row">
                 <button
                   type="button"
-                  className="cwd-pill"
-                  onClick={() => !activeSummary && !isRunning && setFolderPickerOpen(true)}
-                  disabled={Boolean(activeSummary) || isRunning}
+                  className={`cwd-pill ${copiedCwd ? 'copied' : ''}`}
+                  onClick={() => {
+                    if (activeSummary) {
+                      handleCopyCwd(activeSummary.cwd);
+                    } else if (!isRunning) {
+                      setFolderPickerOpen(true);
+                    }
+                  }}
+                  disabled={isRunning && !activeSummary}
                   title={
                     activeSummary
-                      ? `Çalışma Klasörü: ${activeSummary.cwd}`
+                      ? `Klasör yolunu kopyala: ${activeSummary.cwd}`
                       : 'Çalışma klasörünü değiştir'
                   }
                 >
-                  <FolderOpen size={12} />
-                  <span>{activeSummary?.cwd || cwd || 'Klasör seçilmedi'}</span>
+                  {copiedCwd ? <Check size={12} /> : <FolderOpen size={12} />}
+                  <span>
+                    {copiedCwd
+                      ? 'Klasör yolu kopyalandı'
+                      : activeSummary?.cwd || cwd || 'Klasör seçilmedi'}
+                  </span>
                 </button>
 
                 {activeSummary?.gitBranch && (
@@ -685,7 +734,10 @@ export function App() {
                 )}
 
                 {totalTokens > 0 && (
-                  <span className="token-summary-pill">
+                  <span
+                    className="token-summary-pill"
+                    title={`Girdi: ${totalUsage.inputTokens.toLocaleString('tr-TR')} • Çıktı: ${totalUsage.outputTokens.toLocaleString('tr-TR')} • Önbellek Okuma: ${totalUsage.cacheReadTokens.toLocaleString('tr-TR')} • Önbellek Yazma: ${totalUsage.cacheCreationTokens.toLocaleString('tr-TR')}`}
+                  >
                     {totalTokens.toLocaleString('tr-TR')} token
                   </span>
                 )}
@@ -694,6 +746,32 @@ export function App() {
           </div>
 
           <div className="topbar-right">
+            {activeSummary && (
+              <>
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  onClick={() => handleNewChat(activeSummary.cwd)}
+                  disabled={isRunning}
+                  title={`${activeSummary.projectName} klasöründe yeni sohbet başlat`}
+                >
+                  <Plus size={14} />
+                  <span className="hide-sm">Yeni Sohbet</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  onClick={() => handleCopyResume(activeSummary.sessionId)}
+                  title={`Terminal komutu kopyala: claude --resume ${activeSummary.sessionId}`}
+                >
+                  {copiedResume ? <Check size={14} /> : <Terminal size={14} />}
+                  <span className="hide-sm">
+                    {copiedResume ? 'Kopyalandı' : 'Resume Kodu'}
+                  </span>
+                </button>
+              </>
+            )}
+
             {activeSummary?.projectDirName && (
               <a
                 className="btn-secondary btn-sm"
@@ -724,14 +802,26 @@ export function App() {
               VS Code ve CLI geçmişinizi incelemeye devam edebilirsiniz; canlı mesaj
               göndermek için terminalde <code>claude auth login</code> çalıştırın.
             </div>
-            <button
-              type="button"
-              className="btn-secondary btn-sm"
-              onClick={handleCopyLogin}
-            >
-              {copiedLoginCmd ? <Check size={13} /> : <Copy size={13} />}
-              <span>{copiedLoginCmd ? 'Kopyalandı' : 'Komutu Kopyala'}</span>
-            </button>
+            <div className="auth-banner-actions">
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={handleCopyLogin}
+              >
+                {copiedLoginCmd ? <Check size={13} /> : <Copy size={13} />}
+                <span>{copiedLoginCmd ? 'Kopyalandı' : 'Komutu Kopyala'}</span>
+              </button>
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={fetchHealth}
+                disabled={checkingAuth}
+                title="CLI giriş durumunu tekrar kontrol et"
+              >
+                <RefreshCw size={13} className={checkingAuth ? 'spin' : ''} />
+                <span className="hide-sm">Kontrol Et</span>
+              </button>
+            </div>
           </div>
         )}
 
@@ -743,6 +833,11 @@ export function App() {
           projects={projects}
           onSelectSession={handleSelectSession}
           onStartInProject={(dir) => handleNewChat(dir)}
+          onFilterSource={(source: SessionSource) => {
+            setSourceFilter(source);
+            setSidebarOpen(true);
+          }}
+          onOpenFolderPicker={() => !isRunning && setFolderPickerOpen(true)}
         />
 
         <footer className="composer-wrap">
