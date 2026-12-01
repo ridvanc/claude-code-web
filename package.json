@@ -1,0 +1,48 @@
+{
+  "name": "claude-code-web",
+  "version": "1.0.0",
+  "private": false,
+  "type": "module",
+  "description": "A web-based UI for Claude Code that unifies and resumes your VS Code, CLI, and Desktop session history.",
+  "license": "MIT",
+  "keywords": [
+    "claude-code",
+    "claude",
+    "vscode",
+    "webui",
+    "ai-coding",
+    "anthropic"
+  ],
+  "bin": {
+    "claude-code-web": "./dist-server/index.js"
+  },
+  "scripts": {
+    "dev:server": "tsx watch server/index.ts",
+    "dev:client": "vite",
+    "dev": "node scripts/dev.mjs",
+    "build": "vite build && tsc -p tsconfig.server.json",
+    "start": "NODE_ENV=production node dist-server/index.js"
+  },
+  "dependencies": {
+    "dompurify": "^3.2.4",
+    "express": "^5.1.0",
+    "highlight.js": "^11.11.1",
+    "lucide-react": "^0.511.0",
+    "marked": "^15.0.12",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "ws": "^8.18.2"
+  },
+  "devDependencies": {
+    "@types/dompurify": "^3.0.5",
+    "@types/express": "^5.0.1",
+    "@types/node": "^22.15.18",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@types/ws": "^8.18.1",
+    "@vitejs/plugin-react": "^4.4.1",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}
