@@ -361,6 +361,18 @@ export const MessageList: React.FC<Props> = ({
                     {msg.contextTags && msg.contextTags.length > 0 && (
                       <ContextTagsBar tags={msg.contextTags} />
                     )}
+                    {msg.images && msg.images.length > 0 && (
+                      <div className="user-images-row">
+                        {msg.images.map((img, i) => (
+                          <img
+                            key={`${img.name}-${i}`}
+                            src={img.previewUrl}
+                            alt={img.name}
+                            className="user-image-thumb"
+                          />
+                        ))}
+                      </div>
+                    )}
                     {msg.text && <div className="user-text">{msg.text}</div>}
                   </div>
                 </div>

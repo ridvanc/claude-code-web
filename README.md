@@ -41,10 +41,35 @@ Runs both the backend API/WebSocket server (`:3456`) and the Vite dev server (`:
 npm run dev
 ```
 
-### Custom Port
+### CLI & Background Mode
+
+After `npm run build` (or installing globally via `npm link`), you can control the server with CLI commands or npm scripts:
 
 ```bash
-PORT=4000 npm start
+# Start in foreground (custom port & auto-open browser)
+npm start -- --port 4000 --open
+
+# Run in background (daemon mode)
+npm run start:bg
+npm run start:bg -- --port 4000 --open
+
+# Check status, inspect/follow logs, restart, or stop
+npm run status
+npm run logs
+npm run logs -- -n 100 -f
+npm run restart
+npm run stop
+```
+
+Or using the `claude-code-web` CLI directly:
+
+```bash
+claude-code-web start -d --port 4000 --open
+claude-code-web status
+claude-code-web logs -f
+claude-code-web restart
+claude-code-web stop
+claude-code-web --help
 ```
 
 ## Project Structure
@@ -52,6 +77,7 @@ PORT=4000 npm start
 ```text
 claude-code-web/
 ├── server/
+│   ├── cli.ts        # CLI & background daemon manager (start/stop/status/logs)
 │   ├── index.ts      # Express API, static serving & WebSocket server
 │   ├── history.ts    # Fast mtime-cached ~/.claude JSONL indexer & parser
 │   ├── runner.ts     # Claude CLI stream-json process runner & auth check
@@ -59,10 +85,11 @@ claude-code-web/
 ├── src/
 │   ├── components/   # Sidebar, MessageList, ToolCallCard, FolderPickerModal, MarkdownContent
 │   ├── utils/        # Markdown & highlight.js renderer
-│   ├── App.tsx       # Main UI & WebSocket state
+│   ├── App.tsx       # Main UI, multi-session background runs & WebSocket state
 │   └── index.css     # Dark IDE theme styles
 └── scripts/
-    └── dev.mjs       # Concurrent dev runner
+    ├── dev.mjs       # Concurrent dev runner
+    └── start.mjs     # Cross-platform CLI launcher
 ```
 
 ## License

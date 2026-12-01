@@ -15,6 +15,9 @@ import {
   ChevronsUpDown,
   ChevronsDownUp,
   Clock,
+  Pencil,
+  Trash2,
+  Check,
   X,
 } from 'lucide-react';
 import type { ProjectSummary, SessionSource, SessionSummary } from '../types';
@@ -26,6 +29,8 @@ interface Props {
   sessions: SessionSummary[];
   projects: ProjectSummary[];
   activeSessionId: string | null;
+  runningSessionIds: Set<string>;
+  runningCwds: Set<string>;
   sourceFilter: SourceFilter;
   projectFilter: string;
   searchQuery: string;
@@ -37,6 +42,8 @@ interface Props {
   onSearchChange: (q: string) => void;
   onSelectSession: (session: SessionSummary) => void;
   onNewChat: (cwd?: string) => void;
+  onRenameSession: (session: SessionSummary, title: string) => Promise<void>;
+  onDeleteSession: (session: SessionSummary) => Promise<void>;
   onRefresh: () => void;
 }
 
@@ -82,6 +89,8 @@ export const Sidebar: React.FC<Props> = ({
   sessions,
   projects,
   activeSessionId,
+  runningSessionIds,
+  runningCwds,
   sourceFilter,
   projectFilter,
   searchQuery,
@@ -93,8 +102,12 @@ export const Sidebar: React.FC<Props> = ({
   onSearchChange,
   onSelectSession,
   onNewChat,
+  onRenameSession,
+  onDeleteSession,
   onRefresh,
 }) => {
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
   const [groupBy, setGroupBy] = useState<GroupByMode>(() => {
     try {
       return localStorage.getItem('ccw-sidebar-group-by') === 'date' ? 'date' : 'folder';
@@ -237,26 +250,106 @@ export const Sidebar: React.FC<Props> = ({
   const renderSessionItem = (s: SessionSummary, hideProjectName = false) => {
     const badge = getSourceBadge(s.source);
     const active = s.sessionId === activeSessionId;
+    const isSessionRunning = runningSessionIds.has(s.sessionId);
+    const itemKey = `${s.projectDirName}-${s.sessionId}`;
+    const isEditing = editingKey === itemKey;
+
+    if (isEditing) {
+      return (
+        <form
+          key={itemKey}
+          className={`session-item session-editing ${active ? 'active' : ''}`}
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const trimmed = editTitle.trim();
+            if (trimmed) {
+              await onRenameSession(s, trimmed);
+            }
+            setEditingKey(null);
+          }}
+        >
+          <input
+            type="text"
+            className="session-rename-input"
+            value={editTitle}
+            onChange={(e) => setEditTitle(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setEditingKey(null);
+            }}
+            autoFocus
+          />
+          <div className="session-rename-actions">
+            <button type="submit" className="icon-btn-xs" title="Kaydet">
+              <Check size={12} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn-xs"
+              onClick={() => setEditingKey(null)}
+              title="İptal"
+            >
+              <X size={12} />
+            </button>
+          </div>
+        </form>
+      );
+    }
+
     return (
-      <button
-        key={`${s.projectDirName}-${s.sessionId}`}
-        type="button"
-        className={`session-item ${active ? 'active' : ''}`}
-        onClick={() => onSelectSession(s)}
-      >
-        <div className="session-item-title">{s.title}</div>
-        <div className="session-item-meta">
-          <span className={`source-badge ${badge.cls}`}>{badge.label}</span>
-          {!hideProjectName && (
-            <span className="session-project" title={s.cwd}>
-              {s.projectName}
+      <div key={itemKey} className={`session-item-wrap ${active ? 'active' : ''}`}>
+        <button
+          type="button"
+          className={`session-item ${active ? 'active' : ''}`}
+          onClick={() => onSelectSession(s)}
+        >
+          <div className="session-item-title">{s.title}</div>
+          <div className="session-item-meta">
+            <span className={`source-badge ${badge.cls}`}>{badge.label}</span>
+            {isSessionRunning && (
+              <span className="running-pill">
+                <span className="pulse-dot-xs" />
+                <span>Çalışıyor</span>
+              </span>
+            )}
+            {!hideProjectName && (
+              <span className="session-project" title={s.cwd}>
+                {s.projectName}
+              </span>
+            )}
+            <span className="session-time" style={hideProjectName ? { marginLeft: 'auto' } : undefined}>
+              {formatRelative(s.updatedAt)}
             </span>
-          )}
-          <span className="session-time" style={hideProjectName ? { marginLeft: 'auto' } : undefined}>
-            {formatRelative(s.updatedAt)}
-          </span>
+          </div>
+        </button>
+
+        <div className="session-item-actions">
+          <button
+            type="button"
+            className="icon-btn-xs"
+            title="Yeniden Adlandır"
+            onClick={(e) => {
+              e.stopPropagation();
+              setEditingKey(itemKey);
+              setEditTitle(s.title);
+            }}
+          >
+            <Pencil size={11} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn-xs danger"
+            title="Sohbeti Sil"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (window.confirm(`"${s.title}" sohbetini silmek istiyor musunuz?`)) {
+                onDeleteSession(s);
+              }
+            }}
+          >
+            <Trash2 size={11} />
+          </button>
         </div>
-      </button>
+      </div>
     );
   };
 
@@ -444,6 +537,9 @@ export const Sidebar: React.FC<Props> = ({
           groupedByFolder.map((group) => {
             const isExpanded = isSearching || expandedFolders.has(group.projectDirName);
             const hasActiveChild = group.items.some((s) => s.sessionId === activeSessionId);
+            const hasRunningChild =
+              runningCwds.has(group.cwd) ||
+              group.items.some((s) => runningSessionIds.has(s.sessionId));
             return (
               <div key={group.projectDirName} className="folder-group">
                 <div className={`folder-header-row ${isExpanded ? 'expanded' : ''} ${hasActiveChild ? 'has-active' : ''}`}>
@@ -463,7 +559,10 @@ export const Sidebar: React.FC<Props> = ({
                       {isExpanded ? <FolderOpen size={14} /> : <Folder size={14} />}
                     </span>
                     <span className="folder-info">
-                      <span className="folder-name">{group.name}</span>
+                      <span className="folder-name">
+                        {group.name}
+                        {hasRunningChild && <span className="pulse-dot-xs folder-running-dot" title="Bu klasörde çalışan görev var" />}
+                      </span>
                       <span className="folder-path">{group.cwd}</span>
                     </span>
                     <span className="folder-meta">

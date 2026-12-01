@@ -14,14 +14,19 @@
     "anthropic"
   ],
   "bin": {
-    "claude-code-web": "./dist-server/index.js"
+    "claude-code-web": "./dist-server/cli.js"
   },
   "scripts": {
     "dev:server": "tsx watch server/index.ts",
     "dev:client": "vite",
     "dev": "node scripts/dev.mjs",
     "build": "vite build && tsc -p tsconfig.server.json",
-    "start": "node scripts/start.mjs"
+    "start": "node scripts/start.mjs",
+    "start:bg": "node scripts/start.mjs start --background",
+    "stop": "node scripts/start.mjs stop",
+    "restart": "node scripts/start.mjs restart",
+    "status": "node scripts/start.mjs status",
+    "logs": "node scripts/start.mjs logs"
   },
   "dependencies": {
     "dompurify": "^3.2.4",

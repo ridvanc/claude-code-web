@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { findNewestSessionLocation, getAccountsConfig } from './accounts.js';
 import type {
   AssistantContentBlock,
   ContextTag,
@@ -128,53 +129,69 @@ function fallbackDecodeProjectDir(dirName: string): string {
 }
 
 async function loadHistoryIndex(): Promise<Map<string, HistoryIndexEntry>> {
-  try {
-    const stat = await fsp.stat(HISTORY_FILE);
-    if (
-      historyIndexCache &&
-      historyIndexCache.mtimeMs === stat.mtimeMs &&
-      historyIndexCache.size === stat.size
-    ) {
-      return historyIndexCache.map;
-    }
-
-    const map = new Map<string, HistoryIndexEntry>();
-    const raw = await fsp.readFile(HISTORY_FILE, 'utf8');
-    for (const line of raw.split('\n')) {
-      if (!line.trim()) continue;
-      try {
-        const row = JSON.parse(line) as {
-          display?: string;
-          timestamp?: number;
-          project?: string;
-          sessionId?: string;
-        };
-        if (!row.sessionId) continue;
-        const existing = map.get(row.sessionId) ?? {};
-        const display = typeof row.display === 'string' ? row.display.trim() : '';
-        const ts = typeof row.timestamp === 'number' ? row.timestamp : undefined;
-        if (row.project && !existing.project) existing.project = row.project;
-        if (display && !display.startsWith('/') && !existing.firstDisplay) {
-          existing.firstDisplay = display;
-        }
-        if (display) existing.lastDisplay = display;
-        if (ts !== undefined) {
-          existing.firstTimestamp =
-            existing.firstTimestamp !== undefined ? Math.min(existing.firstTimestamp, ts) : ts;
-          existing.lastTimestamp =
-            existing.lastTimestamp !== undefined ? Math.max(existing.lastTimestamp, ts) : ts;
-        }
-        map.set(row.sessionId, existing);
-      } catch {
-        // Ignore malformed lines
+  const accounts = getAccountsConfig().accounts;
+  const historyFiles = accounts.map((a) => path.join(a.configDir, 'history.jsonl'));
+  if (historyFiles.length === 1 && historyFiles[0] === HISTORY_FILE) {
+    try {
+      const stat = await fsp.stat(HISTORY_FILE);
+      if (
+        historyIndexCache &&
+        historyIndexCache.mtimeMs === stat.mtimeMs &&
+        historyIndexCache.size === stat.size
+      ) {
+        return historyIndexCache.map;
       }
+    } catch {
+      return new Map();
     }
-
-    historyIndexCache = { mtimeMs: stat.mtimeMs, size: stat.size, map };
-    return map;
-  } catch {
-    return new Map();
   }
+
+  const map = new Map<string, HistoryIndexEntry>();
+  let totalSize = 0;
+  let maxMtime = 0;
+
+  for (const hFile of historyFiles) {
+    try {
+      const stat = await fsp.stat(hFile);
+      totalSize += stat.size;
+      maxMtime = Math.max(maxMtime, stat.mtimeMs);
+      const raw = await fsp.readFile(hFile, 'utf8');
+      for (const line of raw.split('\n')) {
+        if (!line.trim()) continue;
+        try {
+          const row = JSON.parse(line) as {
+            display?: string;
+            timestamp?: number;
+            project?: string;
+            sessionId?: string;
+          };
+          if (!row.sessionId) continue;
+          const existing = map.get(row.sessionId) ?? {};
+          const display = typeof row.display === 'string' ? row.display.trim() : '';
+          const ts = typeof row.timestamp === 'number' ? row.timestamp : undefined;
+          if (row.project && !existing.project) existing.project = row.project;
+          if (display && !display.startsWith('/') && !existing.firstDisplay) {
+            existing.firstDisplay = display;
+          }
+          if (display) existing.lastDisplay = display;
+          if (ts !== undefined) {
+            existing.firstTimestamp =
+              existing.firstTimestamp !== undefined ? Math.min(existing.firstTimestamp, ts) : ts;
+            existing.lastTimestamp =
+              existing.lastTimestamp !== undefined ? Math.max(existing.lastTimestamp, ts) : ts;
+          }
+          map.set(row.sessionId, existing);
+        } catch {
+          // Ignore malformed lines
+        }
+      }
+    } catch {
+      // Ignore missing history.jsonl
+    }
+  }
+
+  historyIndexCache = { mtimeMs: maxMtime, size: totalSize, map };
+  return map;
 }
 
 async function readHeadAndTailLines(filePath: string, fileSize: number): Promise<string[]> {
@@ -215,13 +232,18 @@ async function summarizeSessionFile(
   projectDirName: string,
   filePath: string,
   stat: fs.Stats,
-  historyMap: Map<string, HistoryIndexEntry>
+  historyMap: Map<string, HistoryIndexEntry>,
+  accountInfo?: { id: string; name: string }
 ): Promise<SessionSummary | null> {
   const sessionId = path.basename(filePath, '.jsonl');
-  const cacheKey = `${projectDirName}/${sessionId}`;
+  const cacheKey = filePath;
   const cached = sessionCache.get(cacheKey);
   if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
-    return cached.summary;
+    return {
+      ...cached.summary,
+      accountId: accountInfo?.id ?? cached.summary.accountId,
+      accountName: accountInfo?.name ?? cached.summary.accountName,
+    };
   }
 
   const lines = await readHeadAndTailLines(filePath, stat.size);
@@ -341,6 +363,8 @@ async function summarizeSessionFile(
     fileSize: stat.size,
     messageCount: approxMsgCount,
     hasSubagents,
+    accountId: accountInfo?.id,
+    accountName: accountInfo?.name,
   };
 
   sessionCache.set(cacheKey, {
@@ -357,49 +381,62 @@ export async function listSessionsAndProjects(): Promise<{
   projects: ProjectSummary[];
 }> {
   const historyMap = await loadHistoryIndex();
-  const sessions: SessionSummary[] = [];
-
-  let projectDirs: fs.Dirent[] = [];
-  try {
-    projectDirs = await fsp.readdir(PROJECTS_DIR, { withFileTypes: true });
-  } catch {
-    return { sessions: [], projects: [] };
-  }
+  const accounts = getAccountsConfig().accounts;
+  const deduped = new Map<string, { summary: SessionSummary; mtimeMs: number }>();
 
   await Promise.all(
-    projectDirs
-      .filter((d) => d.isDirectory())
-      .map(async (dirEntry) => {
-        const projectDirPath = path.join(PROJECTS_DIR, dirEntry.name);
-        let files: fs.Dirent[];
-        try {
-          files = await fsp.readdir(projectDirPath, { withFileTypes: true });
-        } catch {
-          return;
-        }
+    accounts.map(async (acc) => {
+      const projectsRoot = path.join(acc.configDir, 'projects');
+      let projectDirs: fs.Dirent[] = [];
+      try {
+        projectDirs = await fsp.readdir(projectsRoot, { withFileTypes: true });
+      } catch {
+        return;
+      }
 
-        const jsonlFiles = files.filter((f) => f.isFile() && f.name.endsWith('.jsonl'));
-        await Promise.all(
-          jsonlFiles.map(async (fileEntry) => {
-            const fullPath = path.join(projectDirPath, fileEntry.name);
+      await Promise.all(
+        projectDirs
+          .filter((d) => d.isDirectory())
+          .map(async (dirEntry) => {
+            const projectDirPath = path.join(projectsRoot, dirEntry.name);
+            let files: fs.Dirent[];
             try {
-              const stat = await fsp.stat(fullPath);
-              if (stat.size === 0) return;
-              const summary = await summarizeSessionFile(
-                dirEntry.name,
-                fullPath,
-                stat,
-                historyMap
-              );
-              if (summary) sessions.push(summary);
+              files = await fsp.readdir(projectDirPath, { withFileTypes: true });
             } catch {
-              // Skip unreadable file
+              return;
             }
+
+            const jsonlFiles = files.filter((f) => f.isFile() && f.name.endsWith('.jsonl'));
+            await Promise.all(
+              jsonlFiles.map(async (fileEntry) => {
+                const fullPath = path.join(projectDirPath, fileEntry.name);
+                try {
+                  const stat = await fsp.stat(fullPath);
+                  if (stat.size === 0) return;
+                  const summary = await summarizeSessionFile(
+                    dirEntry.name,
+                    fullPath,
+                    stat,
+                    historyMap,
+                    { id: acc.id, name: acc.name }
+                  );
+                  if (!summary) return;
+                  const key = `${dirEntry.name}/${summary.sessionId}`;
+                  const existing = deduped.get(key);
+                  if (!existing || stat.mtimeMs > existing.mtimeMs) {
+                    deduped.set(key, { summary, mtimeMs: stat.mtimeMs });
+                  }
+                } catch {
+                  // Skip unreadable file
+                }
+              })
+            );
           })
-        );
-      })
+      );
+    })
   );
 
+  const sessions = Array.from(deduped.values()).map((x) => x.summary);
   sessions.sort((a, b) => b.updatedAt - a.updatedAt);
 
   const projectMap = new Map<string, ProjectSummary>();
@@ -455,21 +492,69 @@ function formatToolResultContent(content: unknown): string {
   return '';
 }
 
+function isSafeSessionSegment(projectDirName: string, sessionId: string): boolean {
+  return Boolean(
+    projectDirName &&
+      sessionId &&
+      !projectDirName.includes('..') &&
+      !projectDirName.includes('/') &&
+      !projectDirName.includes('\\') &&
+      !sessionId.includes('..') &&
+      !sessionId.includes('/') &&
+      !sessionId.includes('\\')
+  );
+}
+
+function getAllCandidateSessionFiles(projectDirName: string, sessionId: string): string[] {
+  if (!isSafeSessionSegment(projectDirName, sessionId)) return [];
+  const accounts = getAccountsConfig().accounts;
+  return accounts
+    .map((a) => path.join(a.configDir, 'projects', projectDirName, `${sessionId}.jsonl`))
+    .filter((p) => fs.existsSync(p));
+}
+
+export async function renameSession(
+  projectDirName: string,
+  sessionId: string,
+  newTitle: string
+): Promise<boolean> {
+  const files = getAllCandidateSessionFiles(projectDirName, sessionId);
+  if (files.length === 0) return false;
+  const cleaned = newTitle.replace(/\s+/g, ' ').trim().slice(0, 140);
+  if (!cleaned) return false;
+  const entry = JSON.stringify({
+    type: 'custom-title',
+    customTitle: cleaned,
+    sessionId,
+  });
+  for (const filePath of files) {
+    await fsp.appendFile(filePath, `\n${entry}\n`, 'utf8');
+    sessionCache.delete(filePath);
+  }
+  return true;
+}
+
+export async function deleteSession(
+  projectDirName: string,
+  sessionId: string
+): Promise<boolean> {
+  const files = getAllCandidateSessionFiles(projectDirName, sessionId);
+  if (files.length === 0) return false;
+  for (const filePath of files) {
+    await fsp.unlink(filePath);
+    sessionCache.delete(filePath);
+  }
+  return true;
+}
+
 export async function readSessionDetail(
   projectDirName: string,
   sessionId: string
 ): Promise<SessionDetail | null> {
-  // Sanitize path segments to prevent traversal
-  if (
-    projectDirName.includes('..') ||
-    projectDirName.includes('/') ||
-    sessionId.includes('..') ||
-    sessionId.includes('/')
-  ) {
-    return null;
-  }
-
-  const filePath = path.join(PROJECTS_DIR, projectDirName, `${sessionId}.jsonl`);
+  if (!isSafeSessionSegment(projectDirName, sessionId)) return null;
+  const newest = await findNewestSessionLocation(sessionId, projectDirName);
+  const filePath =
+    newest?.filePath ?? path.join(PROJECTS_DIR, projectDirName, `${sessionId}.jsonl`);
   let stat: fs.Stats;
   try {
     stat = await fsp.stat(filePath);
@@ -478,7 +563,13 @@ export async function readSessionDetail(
   }
 
   const historyMap = await loadHistoryIndex();
-  const summary = await summarizeSessionFile(projectDirName, filePath, stat, historyMap);
+  const summary = await summarizeSessionFile(
+    projectDirName,
+    filePath,
+    stat,
+    historyMap,
+    newest ? { id: newest.account.id, name: newest.account.name } : undefined
+  );
 
   const messages: ParsedMessage[] = [];
   const toolUseById = new Map<string, ToolUseBlock>();

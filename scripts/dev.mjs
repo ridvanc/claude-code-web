@@ -6,6 +6,7 @@ function start(name, cmd, args) {
   const child = spawn(cmd, args, {
     stdio: 'inherit',
     env: process.env,
+    shell: process.platform === 'win32',
   });
   procs.push(child);
   child.on('exit', (code) => {

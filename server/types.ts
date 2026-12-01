@@ -16,6 +16,8 @@ export interface SessionSummary {
   fileSize: number;
   messageCount: number;
   hasSubagents: boolean;
+  accountId?: string;
+  accountName?: string;
 }
 
 export interface ProjectSummary {
@@ -92,8 +94,20 @@ export interface ClaudeAuthStatus {
   apiProvider: string;
   projectsDirectory?: string;
   configDirectory?: string;
+  email?: string;
+  orgName?: string;
+  subscriptionType?: string;
   loginExpiresAt?: string | null;
   cliAvailable: boolean;
   cliVersion?: string;
   error?: string;
+}
+
+export interface ClaudeAccountInfo {
+  id: string;
+  name: string;
+  configDir: string;
+  isDefault: boolean;
+  createdAt: number;
+  auth: ClaudeAuthStatus;
 }
