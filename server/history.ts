@@ -811,13 +811,24 @@ export async function readSessionDetail(
   };
 }
 
-export async function listDirectories(targetPath?: string): Promise<{
+export async function listDirectories(
+  targetPath?: string,
+  includeHidden = false
+): Promise<{
   current: string;
   parent: string | null;
   entries: { name: string; path: string; isGitRepo: boolean }[];
   error?: string;
 }> {
-  const resolved = targetPath ? path.resolve(targetPath) : os.homedir();
+  const trimmed = targetPath?.trim();
+  let resolved: string;
+  if (!trimmed || trimmed === '~') {
+    resolved = os.homedir();
+  } else if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    resolved = path.resolve(os.homedir(), trimmed.slice(2));
+  } else {
+    resolved = path.resolve(trimmed);
+  }
   const entries: { name: string; path: string; isGitRepo: boolean }[] = [];
   let error: string | undefined;
 
@@ -825,7 +836,7 @@ export async function listDirectories(targetPath?: string): Promise<{
     const items = await fsp.readdir(resolved, { withFileTypes: true });
     for (const item of items) {
       if (!item.isDirectory()) continue;
-      if (item.name.startsWith('.')) continue;
+      if (!includeHidden && item.name.startsWith('.')) continue;
       const full = path.join(resolved, item.name);
       let isGitRepo = false;
       try {

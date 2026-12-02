@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Folder, FolderGit2, ArrowUp, X, Check, Home, AlertCircle } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Folder, FolderGit2, ArrowUp, X, Check, Home, AlertCircle, Eye, EyeOff } from 'lucide-react';
 
 interface DirEntry {
   name: string;
@@ -9,12 +9,18 @@ interface DirEntry {
 
 interface Props {
   initialPath: string;
+  title?: string;
+  defaultIncludeHidden?: boolean;
+  topMost?: boolean;
   onSelect: (path: string) => void;
   onClose: () => void;
 }
 
 export const FolderPickerModal: React.FC<Props> = ({
   initialPath,
+  title = 'Çalışma Klasörü Seç',
+  defaultIncludeHidden = false,
+  topMost = false,
   onSelect,
   onClose,
 }) => {
@@ -22,14 +28,18 @@ export const FolderPickerModal: React.FC<Props> = ({
   const [parent, setParent] = useState<string | null>(null);
   const [entries, setEntries] = useState<DirEntry[]>([]);
   const [manualPath, setManualPath] = useState(initialPath);
+  const [showHidden, setShowHidden] = useState(defaultIncludeHidden);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const loadDir = async (dir?: string) => {
+  const loadDir = useCallback(async (dir?: string, includeHidden = showHidden) => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const q = dir ? `?path=${encodeURIComponent(dir)}` : '';
+      const params = new URLSearchParams();
+      if (dir) params.set('path', dir);
+      if (includeHidden) params.set('includeHidden', '1');
+      const q = params.toString() ? `?${params.toString()}` : '';
       const res = await fetch(`/api/fs/dirs${q}`);
       if (res.ok) {
         const data = (await res.json()) as {
@@ -47,11 +57,11 @@ export const FolderPickerModal: React.FC<Props> = ({
     } finally {
       setLoading(false);
     }
-  };
+  }, [showHidden]);
 
   useEffect(() => {
-    loadDir(initialPath || undefined);
-  }, [initialPath]);
+    loadDir(initialPath || undefined, showHidden);
+  }, [initialPath, showHidden, loadDir]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -62,13 +72,24 @@ export const FolderPickerModal: React.FC<Props> = ({
   }, [onClose]);
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className={`modal-backdrop ${topMost ? 'modal-backdrop-top' : ''}`} onClick={onClose}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h3>Çalışma Klasörü Seç</h3>
-          <button type="button" className="icon-btn" onClick={onClose} title="Kapat (Esc)">
-            <X size={16} />
-          </button>
+          <h3>{title}</h3>
+          <div className="git-modal-actions">
+            <button
+              type="button"
+              className={`btn-secondary btn-sm ${showHidden ? 'active' : ''}`}
+              onClick={() => setShowHidden((v) => !v)}
+              title="Gizli klasörleri (.claude gibi) göster/gizle"
+            >
+              {showHidden ? <Eye size={12} /> : <EyeOff size={12} />}
+              <span>Gizli</span>
+            </button>
+            <button type="button" className="icon-btn" onClick={onClose} title="Kapat (Esc)">
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
         <form

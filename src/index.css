@@ -1805,6 +1805,15 @@ button.stat-clickable:hover {
   padding: 16px;
 }
 
+.modal-backdrop-top {
+  z-index: 80;
+}
+
+.btn-secondary.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .modal-card {
   width: 100%;
   max-width: 560px;
@@ -2898,6 +2907,42 @@ button.branch-btn:hover {
 .account-create-row input:focus,
 .account-sync-row select:focus {
   border-color: var(--accent);
+}
+
+.account-create-row input.mono-input {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.account-mode-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+}
+
+.account-mode-tab {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 9px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.account-mode-tab:hover {
+  color: var(--text-primary);
+}
+
+.account-mode-tab.active {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 
 .mobile-only {

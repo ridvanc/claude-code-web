@@ -130,7 +130,7 @@ export async function listAccountsWithStatus(): Promise<{
   };
 }
 
-async function copyDirIfExists(src: string, dest: string): Promise<void> {
+async function copyDirIfExists(src: string, dest: string, overwrite = true): Promise<void> {
   if (!fs.existsSync(src)) return;
   await fsp.mkdir(dest, { recursive: true });
   const entries = await fsp.readdir(src, { withFileTypes: true });
@@ -138,19 +138,63 @@ async function copyDirIfExists(src: string, dest: string): Promise<void> {
     const s = path.join(src, entry.name);
     const d = path.join(dest, entry.name);
     if (entry.isDirectory()) {
-      await copyDirIfExists(s, d);
+      await copyDirIfExists(s, d, overwrite);
     } else if (entry.isFile()) {
-      await fsp.copyFile(s, d);
+      if (overwrite || !fs.existsSync(d)) {
+        await fsp.copyFile(s, d);
+      }
     }
   }
 }
 
+function resolveUserPath(inputPath: string): string {
+  const trimmed = inputPath.trim();
+  if (trimmed === '~') return os.homedir();
+  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    return path.resolve(os.homedir(), trimmed.slice(2));
+  }
+  return path.resolve(trimmed);
+}
+
+function normalizePathForCompare(targetPath: string): string {
+  const resolved = path.resolve(targetPath);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
 export async function createAccount(
   name: string,
-  copySettingsFromDefault = true
+  copySettingsFromDefault = true,
+  customConfigDir?: string
 ): Promise<ClaudeAccountRecord> {
-  const trimmed = name.trim().slice(0, 60);
+  const customTrimmed = typeof customConfigDir === 'string' ? customConfigDir.trim() : '';
+  let resolvedCustomDir: string | null = null;
+
+  if (customTrimmed) {
+    resolvedCustomDir = resolveUserPath(customTrimmed);
+    if (!fs.existsSync(resolvedCustomDir)) {
+      throw new Error('Belirtilen klasör bulunamadı.');
+    }
+    const stat = await fsp.stat(resolvedCustomDir);
+    if (!stat.isDirectory()) {
+      throw new Error('Belirtilen yol bir klasör değil.');
+    }
+  }
+
+  const trimmed =
+    name.trim().slice(0, 60) ||
+    (resolvedCustomDir ? path.basename(resolvedCustomDir).slice(0, 60) : '');
   if (!trimmed) throw new Error('Hesap adı boş olamaz.');
+
+  const store = readStore();
+  if (resolvedCustomDir) {
+    const targetNorm = normalizePathForCompare(resolvedCustomDir);
+    const duplicate = store.accounts.find(
+      (a) => normalizePathForCompare(a.configDir) === targetNorm
+    );
+    if (duplicate) {
+      throw new Error(`Bu klasör zaten "${duplicate.name}" hesabında kayıtlı.`);
+    }
+  }
 
   const slug = trimmed
     .toLowerCase()
@@ -158,27 +202,31 @@ export async function createAccount(
     .replace(/^-|-$/g, '')
     .slice(0, 24) || 'account';
   const id = `${slug}-${Date.now().toString(36).slice(-4)}`;
-  const configDir = path.join(ACCOUNTS_DIR, id);
+  const configDir = resolvedCustomDir ?? path.join(ACCOUNTS_DIR, id);
 
-  await fsp.mkdir(configDir, { recursive: true });
+  if (!resolvedCustomDir) {
+    await fsp.mkdir(configDir, { recursive: true });
+  }
 
   if (copySettingsFromDefault && fs.existsSync(DEFAULT_CLAUDE_DIR)) {
+    const overwrite = !resolvedCustomDir;
     // Copy non-credential configuration so MCPs, skills, commands, agents and CLAUDE.md work identically
     for (const fileName of ['settings.json', 'CLAUDE.md']) {
       const srcFile = path.join(DEFAULT_CLAUDE_DIR, fileName);
-      if (fs.existsSync(srcFile)) {
-        await fsp.copyFile(srcFile, path.join(configDir, fileName)).catch(() => {});
+      const destFile = path.join(configDir, fileName);
+      if (fs.existsSync(srcFile) && (overwrite || !fs.existsSync(destFile))) {
+        await fsp.copyFile(srcFile, destFile).catch(() => {});
       }
     }
     for (const dirName of ['skills', 'commands', 'agents']) {
       await copyDirIfExists(
         path.join(DEFAULT_CLAUDE_DIR, dirName),
-        path.join(configDir, dirName)
+        path.join(configDir, dirName),
+        overwrite
       ).catch(() => {});
     }
   }
 
-  const store = readStore();
   const record: ClaudeAccountRecord = {
     id,
     name: trimmed,

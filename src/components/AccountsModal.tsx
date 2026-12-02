@@ -11,8 +11,10 @@ import {
   ArrowRightLeft,
   ShieldAlert,
   Copy,
+  FolderOpen,
 } from 'lucide-react';
 import type { ClaudeAccountInfo } from '../types';
+import { FolderPickerModal } from './FolderPickerModal';
 
 interface Props {
   activeSessionId: string | null;
@@ -32,7 +34,10 @@ export const AccountsModal: React.FC<Props> = ({
   const [autoFailover, setAutoFailover] = useState(true);
   const [loading, setLoading] = useState(true);
 
+  const [createMode, setCreateMode] = useState<'new' | 'existing'>('new');
   const [newName, setNewName] = useState('');
+  const [customConfigDir, setCustomConfigDir] = useState('');
+  const [showFolderPicker, setShowFolderPicker] = useState(false);
   const [copySettings, setCopySettings] = useState(true);
   const [creating, setCreating] = useState(false);
 
@@ -47,11 +52,11 @@ export const AccountsModal: React.FC<Props> = ({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !showFolderPicker) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, showFolderPicker]);
 
   const loadAccounts = useCallback(async () => {
     setLoading(true);
@@ -123,9 +128,20 @@ export const AccountsModal: React.FC<Props> = ({
     onAccountsChanged();
   };
 
+  const handleSwitchMode = (mode: 'new' | 'existing') => {
+    setCreateMode(mode);
+    setCopySettings(mode === 'new');
+    setErrorMsg(null);
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName.trim() || creating) return;
+    const trimmedName = newName.trim();
+    const trimmedDir = customConfigDir.trim();
+    if (creating) return;
+    if (createMode === 'new' && !trimmedName) return;
+    if (createMode === 'existing' && !trimmedDir) return;
+
     setCreating(true);
     setErrorMsg(null);
     setStatusMsg(null);
@@ -133,7 +149,11 @@ export const AccountsModal: React.FC<Props> = ({
       const res = await fetch('/api/accounts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: newName.trim(), copySettings }),
+        body: JSON.stringify({
+          name: trimmedName,
+          copySettings,
+          configDir: createMode === 'existing' ? trimmedDir : undefined,
+        }),
       });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) {
@@ -141,7 +161,16 @@ export const AccountsModal: React.FC<Props> = ({
         return;
       }
       setNewName('');
-      setStatusMsg('Yeni hesap profili oluşturuldu. Şimdi "Giriş Yap" ile ikinci Claude hesabınızı bağlayın.');
+      if (createMode === 'existing') {
+        setCustomConfigDir('');
+        setStatusMsg(
+          'Klasördeki hesap eklendi. Giriş durumu yukarıda otomatik olarak kontrol edildi.'
+        );
+      } else {
+        setStatusMsg(
+          'Yeni hesap profili oluşturuldu. Şimdi "Giriş Yap" ile ikinci Claude hesabınızı bağlayın.'
+        );
+      }
       await loadAccounts();
       onAccountsChanged();
     } finally {
@@ -173,7 +202,12 @@ export const AccountsModal: React.FC<Props> = ({
   };
 
   const handleDelete = async (acc: ClaudeAccountInfo) => {
-    if (!window.confirm(`"${acc.name}" hesabını silmek istiyor musunuz?`)) return;
+    const isManagedDir =
+      acc.configDir.includes('.claude-code-web') && acc.configDir.includes('accounts');
+    const msg = isManagedDir
+      ? `"${acc.name}" hesabını silmek istiyor musunuz?`
+      : `"${acc.name}" hesabını listeden kaldırmak istiyor musunuz? (Klasördeki dosyalar diskten silinmez.)`;
+    if (!window.confirm(msg)) return;
     await fetch(`/api/accounts/${encodeURIComponent(acc.id)}`, { method: 'DELETE' });
     await loadAccounts();
     onAccountsChanged();
@@ -349,21 +383,71 @@ export const AccountsModal: React.FC<Props> = ({
           <form className="account-create-box" onSubmit={handleCreate}>
             <div className="drawer-section-head">
               <span>İkinci / Yeni Hesap Ekle</span>
+              <div className="account-mode-tabs">
+                <button
+                  type="button"
+                  className={`account-mode-tab ${createMode === 'new' ? 'active' : ''}`}
+                  onClick={() => handleSwitchMode('new')}
+                >
+                  Yeni Profil Oluştur
+                </button>
+                <button
+                  type="button"
+                  className={`account-mode-tab ${createMode === 'existing' ? 'active' : ''}`}
+                  onClick={() => handleSwitchMode('existing')}
+                >
+                  Mevcut Klasörden Ekle
+                </button>
+              </div>
             </div>
+
+            {createMode === 'existing' && (
+              <div className="account-create-row">
+                <input
+                  type="text"
+                  value={customConfigDir}
+                  onChange={(e) => setCustomConfigDir(e.target.value)}
+                  placeholder="Hesap klasörü (örn. C:\Users\...\.claude-2 veya ~/.claude-work)"
+                  className="mono-input"
+                />
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  onClick={() => setShowFolderPicker(true)}
+                >
+                  <FolderOpen size={13} />
+                  <span>Klasör Seç</span>
+                </button>
+              </div>
+            )}
+
             <div className="account-create-row">
               <input
                 type="text"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="Örn: Hesap 2 (Yedek) veya İş Hesabı..."
+                placeholder={
+                  createMode === 'existing'
+                    ? 'Hesap adı (boş bırakılırsa klasör adı kullanılır)'
+                    : 'Örn: Hesap 2 (Yedek) veya İş Hesabı...'
+                }
               />
               <button
                 type="submit"
                 className="btn-primary btn-sm"
-                disabled={!newName.trim() || creating}
+                disabled={
+                  creating ||
+                  (createMode === 'new' ? !newName.trim() : !customConfigDir.trim())
+                }
               >
                 <Plus size={13} />
-                <span>{creating ? 'Ekleniyor...' : 'Hesap Ekle'}</span>
+                <span>
+                  {creating
+                    ? 'Ekleniyor...'
+                    : createMode === 'existing'
+                      ? 'Klasörden Ekle'
+                      : 'Hesap Ekle'}
+                </span>
               </button>
             </div>
             <label className="adv-checkbox" style={{ border: 'none', padding: '2px 0', background: 'transparent' }}>
@@ -372,7 +456,11 @@ export const AccountsModal: React.FC<Props> = ({
                 checked={copySettings}
                 onChange={(e) => setCopySettings(e.target.checked)}
               />
-              <span>Ayarları, MCP'leri, Skills ve CLAUDE.md'yi ana hesaptan kopyala</span>
+              <span>
+                {createMode === 'existing'
+                  ? "Eksik ayarları, MCP'leri, Skills ve CLAUDE.md'yi ana hesaptan tamamla (mevcut dosyalara dokunmaz)"
+                  : "Ayarları, MCP'leri, Skills ve CLAUDE.md'yi ana hesaptan kopyala"}
+              </span>
             </label>
           </form>
 
@@ -415,6 +503,20 @@ export const AccountsModal: React.FC<Props> = ({
           )}
         </div>
       </div>
+
+      {showFolderPicker && (
+        <FolderPickerModal
+          initialPath={customConfigDir.trim()}
+          title="Claude Hesap Klasörü Seç"
+          defaultIncludeHidden={true}
+          topMost={true}
+          onSelect={(selected) => {
+            setCustomConfigDir(selected);
+            setShowFolderPicker(false);
+          }}
+          onClose={() => setShowFolderPicker(false)}
+        />
+      )}
     </div>
   );
 };

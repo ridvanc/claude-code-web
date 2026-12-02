@@ -75,7 +75,8 @@ app.post('/api/accounts', async (req, res) => {
   try {
     const name = typeof req.body?.name === 'string' ? req.body.name : '';
     const copySettings = req.body?.copySettings !== false;
-    const created = await createAccount(name, copySettings);
+    const configDir = typeof req.body?.configDir === 'string' ? req.body.configDir : undefined;
+    const created = await createAccount(name, copySettings, configDir);
     res.json({ ok: true, account: created });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Hesap oluşturulamadı' });
@@ -263,7 +264,8 @@ app.get('/api/sessions/:projectDirName/:sessionId/export', async (req, res) => {
 
 app.get('/api/fs/dirs', async (req, res) => {
   const target = typeof req.query.path === 'string' ? req.query.path : undefined;
-  const result = await listDirectories(target);
+  const includeHidden = req.query.includeHidden === '1' || req.query.includeHidden === 'true';
+  const result = await listDirectories(target, includeHidden);
   res.json(result);
 });
 
